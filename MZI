@@ -1,0 +1,77 @@
+"""
+Single-photon Mach-Zehnder interferometer, the basic building block of
+photonic quantum processors.
+
+The interferometer is two 50:50 beam splitters with a phase shifter phi on
+one arm. In the two-mode (dual-rail) basis each element is a 2x2 unitary:
+
+    BS = 1/sqrt(2) [[1, i], [i, 1]]        PS(phi) = diag(e^{i phi}, 1)
+
+A photon entering port 0 leaves in state  U = BS . PS(phi) . BS  applied to
+|1,0>, so  P(D1) = cos^2(phi/2)  and  P(D2) = sin^2(phi/2)  (up to labelling).
+The script checks the matrix result against the closed form and against a
+Monte Carlo of single-photon detections with shot noise.
+
+Run:
+    python mzi.py --out ../figures
+"""
+import argparse
+import os
+
+import numpy as np
+
+BS = np.array([[1, 1j], [1j, 1]]) / np.sqrt(2)
+
+
+def ps(phi: float) -> np.ndarray:
+    return np.diag([np.exp(1j * phi), 1.0])
+
+
+def mzi(phi: float) -> np.ndarray:
+    return BS @ ps(phi) @ BS
+
+
+def detection_probs(phi: float) -> np.ndarray:
+    out = mzi(phi) @ np.array([1.0, 0.0])
+    return np.abs(out) ** 2
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shots", type=int, default=1000)
+    ap.add_argument("--out", default="figures")
+    args = ap.parse_args()
+
+    phis = np.linspace(0, 2 * np.pi, 181)
+    p = np.array([detection_probs(f) for f in phis])
+    # unitarity and closed-form checks
+    assert np.allclose(mzi(0.7).conj().T @ mzi(0.7), np.eye(2))
+    assert np.allclose(p.sum(axis=1), 1)
+    assert np.allclose(p[:, 1], np.cos(phis / 2) ** 2) or np.allclose(p[:, 0], np.cos(phis / 2) ** 2)
+    print("unitarity and closed-form checks passed")
+
+    rng = np.random.default_rng(0)
+    sample_phis = np.linspace(0, 2 * np.pi, 25)
+    counts = np.array([rng.binomial(args.shots, detection_probs(f)[1]) for f in sample_phis]) / args.shots
+    vis = (counts.max() - counts.min()) / (counts.max() + counts.min())
+    print(f"measured fringe visibility over {args.shots} shots per phase: {vis:.3f} (ideal 1.000)")
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(8, 4))
+    ax.plot(phis, p[:, 1], label="P(D1), theory")
+    ax.plot(phis, p[:, 0], label="P(D2), theory")
+    ax.errorbar(sample_phis, counts, yerr=np.sqrt(counts * (1 - counts) / args.shots), fmt="o", ms=4,
+                color="k", label=f"simulated detections ({args.shots} photons per point)")
+    ax.set_xlabel("phase shift phi (rad)"); ax.set_ylabel("detection probability")
+    ax.set_title("Single-photon interference in a Mach-Zehnder interferometer")
+    ax.legend(fontsize=8); ax.grid(alpha=0.3)
+    fig.tight_layout()
+    os.makedirs(args.out, exist_ok=True)
+    fig.savefig(os.path.join(args.out, "mzi_fringes.png"), dpi=130)
+    print("saved", os.path.join(args.out, "mzi_fringes.png"))
+
+
+if __name__ == "__main__":
+    main()
